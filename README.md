@@ -180,6 +180,15 @@ or that window is not flat and a 3-line fit's middle segment sits elsewhere, Vpl
 that middle segment (`vpl_from_slope_fallback`): a rising stretch, not a measured plateau (a
 label over the plateau, a sloped SiC plateau, a soft knee). Such a chart is never `ok`.
 
+**Definition captions (`gate_charge_definition`).** A panel whose caption names a waveform or a
+definition ("Gate charge waveforms", "see figure 16 for gate charge parameter definition") is
+`rejected_non_gate` when its plot box and another gate chart's frame on the page overlap by at
+least half of the larger one (`definition_caption_sibling_frame`), when text covers at least 12 %
+of it, as in a spec table (`definition_caption_text_region`), or when it has Qgs/Qgd/Qsw labels
+and no numeric VGS ladder (`definition_caption_sketch`). The caption alone never rejects: it also
+titles measured Qg charts. In `digitize_gate_charge_fail_closed` a check that raises drops the
+result with an error instead of serving it.
+
 The served `plot_box_px` agrees with the served rules (`gate_charge_plot_box`): an edge across
 a seated axis is bound to its outermost served rule, unless a full-span rule continuous with
 the frame lies further out (an unlabelled terminal interval: within one pitch, or up to three

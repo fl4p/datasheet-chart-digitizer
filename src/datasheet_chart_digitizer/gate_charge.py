@@ -46,6 +46,7 @@ from .gate_charge_estimation import (
     _text_near_rect,
 )
 from .gate_charge_branch import BRANCH_HOP_DIAGNOSTIC, cut_at_branch_hop
+from .gate_charge_definition import definition_caption_reason
 from .gate_charge_trace import (
     _curve_clipped_by_plot_box,
     _curve_score,
@@ -379,7 +380,26 @@ def digitize_gate_charge(
                     "diagram": panel.diagram,
                     "error": str(error),
                 })
-    return sorted(results, key=_result_sort_key)
+        checked = []
+        for result in results:
+            if result.status != "rejected_non_gate":
+                try:
+                    reason = definition_caption_reason(doc[result.panel.page - 1], result, results)
+                except Exception as error:
+                    if _errors is None:
+                        raise
+                    # unevaluated: dropped with an error, like a panel that raised
+                    _errors.append({"kind": "gate_charge", "page": result.panel.page,
+                                    "diagram": result.panel.diagram, "error": str(error)})
+                    continue
+                if reason is not None:
+                    rejected = _rejected_non_gate_result(
+                        pdf, result.panel, result.dpi, pymupdf.Rect(result.crop_box_pt),
+                        result.plot_box_px, [], reason,
+                    )
+                    result = replace(rejected, y_tick_count=result.y_tick_count)
+            checked.append(result)
+    return sorted(checked, key=_result_sort_key)
 
 
 def digitize_gate_charge_fail_closed(
