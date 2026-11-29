@@ -17,6 +17,22 @@ Corpus census 2026-11-27 (vup mirror, 1357 PDFs / 12001 pages):
 - White-text visibility = dark share of the rendered page under the span; bimodal
   (5580 < 0.02, ~12.8k > 0.5), threshold 0.25.
 
+Covered text (census 2026-11-28, 1521 PDFs / 13388 pages, covered_text.py): text painted,
+then hidden by a later opaque fill/image. 822 glyphs in chart regions (57 PDFs: AO stale
+Y tick column "17 5 2 10 0" under white boxes in ~40 PDFs, Littelfuse/EPC stale titles and
+legends, xnrusemi axis titles), 2778 elsewhere (Vishay "Return to Index", stale footers).
+- Decided by rendering a page copy without the text (diff <= 15 levels), the glyph's own
+  ink (text-only render) and whether the page shows the glyph's shape within 2 pt.
+- Infineon redraws whole text blocks as vector outlines ~0.7 pt off over a white box:
+  per-cover redraw rule (>= 3 and >= 25 % of judged glyphs shown by a copy) keeps them.
+- Never use page.get_texttrace (PyMuPDF 1.28 leaks a None ref per span, aborts long runs;
+  kb tooling/pymupdf-get-texttrace-drops-none-references.md); paint order from get_bboxlog.
+- Partly covered words are dropped (CRMicro "Temperatu|re" captions, AOD3N40 "Ga|te").
+- A/B 211 PDFs (2026-11-29): find_charts leaned on covered words. AO stale "0" kept the
+  Fig 3 caption from merging with Fig 4's "Temperature (°C)" row (106 pt gap not split);
+  XR8G02L Fig 5 found only via an invisible x-axis title; CRMicro hides "Fig" of caption 3.
+  All those panels were refused in base; AO body-diode p3 #6 error -> ok (log10 Y verified).
+
 **Why:** these decoys silently change tick/title/unit/spec readings (gate-charge
 nearest-column VGS axis, Vth column overwrite, owned axis titles).
 **How to apply:** never call page.get_text for labels/titles/units/spec text; use

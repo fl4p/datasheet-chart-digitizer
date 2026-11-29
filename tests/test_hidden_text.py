@@ -3,7 +3,8 @@
 Render mode 3, zero alpha and white-on-white text sit in real datasheet text
 layers (Vishay Excel leftovers "Axis Title" / "10000" beside the plot, HXY
 table cells with stale values, TI "TEXT ADDED FOR SPACING"). Each reader
-below served such text at 61deaca. Kept on purpose: the OCR layer of a scan
+below served such text at 61deaca. Text covered by a later opaque fill or
+image (AO tick columns under white boxes) was still read at 5a4ad5d. Kept on purpose: the OCR layer of a scan
 (invisible text over an image), white text on a dark fill, text used as a
 clip path.
 """
@@ -162,6 +163,214 @@ class ReaderTests(unittest.TestCase):
                 self.assertEqual([w.text for w in run_text_bbox(pdf)[0].words], ["shown"])
 
 
+def _covered_page(cover=None, label="17", before=False):
+    """A visible "shown" and *label*; *cover(page, rect)* paints over the label."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=300, height=300)
+    page.insert_text((20, 30), "shown", fontsize=10)
+    rect = pymupdf.Rect(15, 48, 60, 66)
+    if before and cover:
+        cover(page, rect)
+    page.insert_text((20, 60), label, fontsize=10)
+    if cover and not before:
+        cover(page, rect)
+    return doc, page
+
+
+def _white_rect(opacity=1.0, color=(1, 1, 1)):
+    return lambda page, rect: page.draw_rect(rect, color=None, fill=color, fill_opacity=opacity)
+
+
+def _image(fill: int):
+    def paint(page, rect):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8))
+        pix.clear_with(fill)
+        page.insert_image(rect, pixmap=pix, keep_proportion=False)
+    return paint
+
+
+class CoveredTextTests(unittest.TestCase):
+    """Text painted, then covered by a later opaque fill or image (AO's
+    "17 5 2 10 0" tick column under white boxes, xnrusemi axis titles)."""
+
+    def _readers(self, page):
+        spans = [s["text"] for b in _vt().payload(page, "dict")["blocks"]
+                 for ln in b.get("lines", []) for s in ln["spans"]]
+        raw = ["".join(c["c"] for c in s["chars"]) for b in _vt().payload(page, "rawdict")["blocks"]
+               for ln in b.get("lines", []) for s in ln["spans"]]
+        return _texts(page), _vt().text(page), spans, raw
+
+    def test_label_under_a_white_rect_is_dropped_from_every_reader(self):
+        doc, page = _covered_page(_white_rect())
+        self.assertEqual(self._readers(page), (["shown"], "shown\n", ["shown"], ["shown"]))
+        self.assertIn("17", [w[4] for w in page.get_text("words")])
+
+    def test_label_under_a_dark_rect_is_dropped(self):
+        doc, page = _covered_page(_white_rect(color=(0, 0, 0)))
+        self.assertEqual(_texts(page), ["shown"])
+
+    def test_label_under_a_blank_image_is_dropped(self):
+        doc, page = _covered_page(_image(255))
+        self.assertEqual(_texts(page), ["shown"])
+
+    def test_label_under_an_image_of_the_same_label_is_kept(self):
+        # a raster copy of the label pasted over the text: the reader sees it
+        doc, page = _covered_page()
+        pix = page.get_pixmap(clip=pymupdf.Rect(15, 48, 60, 66), matrix=pymupdf.Matrix(3, 3))
+        page.insert_image(pymupdf.Rect(15, 48, 60, 66), pixmap=pix, keep_proportion=False)
+        self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_label_under_a_white_rect_crossed_by_grid_lines_is_dropped(self):
+        def paint(page, rect):
+            page.draw_rect(rect, color=None, fill=(1, 1, 1))
+            page.draw_line((22.5, 40), (22.5, 70), color=(0.5, 0.5, 0.5), width=0.5)
+            page.draw_line((10, 57), (70, 57), color=(0.5, 0.5, 0.5), width=0.5)
+        doc, page = _covered_page(paint)
+        self.assertEqual(_texts(page), ["shown"])
+
+    def test_text_block_redrawn_over_its_cover_is_kept(self):
+        # Infineon: text, a white box over the block, the block redrawn on top
+        # off by about a point in another face (outlines there; a raster copy
+        # here); the reader sees the redraw
+        lines = ("Legal Disclaimer", "The information given in this document", "shall in no event be regarded")
+        block = pymupdf.Rect(10, 25, 390, 90)
+        art = pymupdf.open()
+        art_page = art.new_page(width=400, height=300)
+        for i, line in enumerate(lines):
+            art_page.insert_text((20, 40 + 14 * i), line, fontsize=10, fontname="tiro")
+        pix = art_page.get_pixmap(clip=block, matrix=pymupdf.Matrix(3, 3))
+        doc = pymupdf.open()
+        page = doc.new_page(width=400, height=300)
+        for i, line in enumerate(lines):
+            page.insert_text((20, 40 + 14 * i), line, fontsize=10)
+        page.draw_rect(block, color=None, fill=(1, 1, 1))
+        page.insert_image(block + (1.2, 1.5, 1.2, 1.5), pixmap=pix, keep_proportion=False)
+        self.assertEqual(len(_texts(page)), len(" ".join(lines).split()))
+
+    def test_label_over_an_earlier_fill_is_kept(self):
+        for paint in (_white_rect(), _white_rect(color=(0.9, 0.9, 1)), _image(230)):
+            doc, page = _covered_page(paint, before=True)
+            self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_label_under_a_semi_transparent_fill_is_kept(self):
+        doc, page = _covered_page(_white_rect(opacity=0.5))
+        self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_faint_label_under_a_nearly_opaque_fill_is_kept(self):
+        # 85 % white over black text leaves ~38 levels of contrast: faint, still read
+        doc, page = _covered_page(_white_rect(opacity=0.85))
+        self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_cover_verdict_is_monotone_in_the_fill_opacity(self):
+        levels = (0.0, 0.2, 0.5, 0.8, 0.85, 0.9, 0.95, 0.98, 1.0)
+        verdicts = []
+        for opacity in levels:
+            doc, page = _covered_page(_white_rect(opacity=opacity))
+            verdicts.append("17" not in _texts(page))
+        self.assertFalse(verdicts[0])
+        self.assertTrue(verdicts[-1])
+        self.assertEqual(verdicts, sorted(verdicts), dict(zip(levels, verdicts)))
+
+    def test_partly_covered_label_is_not_read_as_its_text_layer(self):
+        # a box over the last "0" of "100": the page shows "10"
+        doc, page = _covered_page(lambda pg, r: pg.draw_rect(pymupdf.Rect(31.5, 48, 60, 66), color=None,
+                                                             fill=(1, 1, 1)), label="100")
+        self.assertNotIn("100", _texts(page))
+
+    def test_span_readers_keep_the_words_a_cover_leaves(self):
+        for covered_word, box, expected in (
+                ("temperature", pymupdf.Rect(150, 48, 200, 66), "Drain current versus"),
+                ("versus", pymupdf.Rect(20 + pymupdf.get_text_length("Drain current ", fontsize=10), 48,
+                                        20 + pymupdf.get_text_length("Drain current versus", fontsize=10), 66),
+                 "Drain current  temperature")):
+            with self.subTest(covered_word):
+                doc = pymupdf.open()
+                page = doc.new_page(width=300, height=300)
+                page.insert_text((20, 60), "Drain current versus temperature", fontsize=10)
+                page.draw_rect(box, color=None, fill=(1, 1, 1))
+                self.assertEqual(_texts(page), [w for w in "Drain current versus temperature".split()
+                                                 if w != covered_word])
+                self.assertEqual(_vt().text(page), expected + "\n")
+                spans = [s for b in _vt().payload(page, "dict")["blocks"] for ln in b.get("lines", [])
+                         for s in ln["spans"]]
+                self.assertEqual([s["text"] for s in spans], [expected])
+                self.assertLess(pymupdf.Rect(spans[0]["bbox"]).width, 200)
+                raw = ["".join(c["c"] for c in s["chars"]) for b in _vt().payload(page, "rawdict")["blocks"]
+                       for ln in b.get("lines", []) for s in ln["spans"]]
+                self.assertEqual(raw, [expected])
+
+    def test_clipped_readers_keep_the_visible_words_of_a_cut_span(self):
+        # a clip cuts the span, so its key misses the page's rawdict
+        doc = pymupdf.open()
+        page = doc.new_page(width=300, height=300)
+        page.insert_text((20, 30), "shown", fontsize=10)
+        page.insert_text((20, 60), "Drain current versus temperature", fontsize=10)
+        x = 20 + pymupdf.get_text_length("Drain current versus ", fontsize=10)
+        page.draw_rect(pymupdf.Rect(x - 1, 48, 250, 66), color=None, fill=(1, 1, 1))
+        clip = pymupdf.Rect(20 + pymupdf.get_text_length("Drain current ", fontsize=10), 40, 290, 70)
+        self.assertEqual(_vt().text(page, clip=clip).split(), ["versus"])
+        spans = [s["text"].strip() for b in _vt().payload(page, "dict", clip=clip)["blocks"]
+                 for ln in b.get("lines", []) for s in ln["spans"]]
+        self.assertEqual(spans, ["versus"])
+        self.assertEqual([w[4] for w in _vt().words(page, clip=clip)], ["versus"])
+
+    def test_a_failed_check_keeps_the_text(self):
+        from unittest import mock
+        doc, page = _covered_page(_white_rect())
+        with mock.patch("datasheet_chart_digitizer.visible_text.covered_glyphs", side_effect=RuntimeError("x")):
+            with self.assertWarns(RuntimeWarning):
+                self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_covered_labels_far_apart_on_a_huge_page(self):
+        # one render spanning both corners would exceed MuPDF's image limit
+        doc = pymupdf.open()
+        page = doc.new_page(width=14400, height=14400)
+        for x, y in ((20, 60), (14300, 14340)):
+            page.insert_text((x, y - 30), "shown", fontsize=10)
+            page.insert_text((x, y), "17", fontsize=10)
+            page.draw_rect(pymupdf.Rect(x - 5, y - 12, x + 40, y + 6), color=None, fill=(1, 1, 1))
+        self.assertEqual(_texts(page), ["shown", "shown"])
+
+    def test_label_beside_a_cover_is_kept(self):
+        doc, page = _covered_page(lambda pg, r: pg.draw_rect(pymupdf.Rect(80, 48, 120, 66), color=None,
+                                                             fill=(1, 1, 1)))
+        self.assertEqual(_texts(page), ["shown", "17"])
+
+    def test_covered_label_on_rotated_pages_and_poppler_words(self):
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation), tempfile.TemporaryDirectory() as tmp:
+                doc, page = _covered_page(_white_rect())
+                page.set_rotation(rotation)
+                self.assertEqual(_texts(page), ["shown"])
+                pdf = Path(tmp) / "p.pdf"
+                doc.save(pdf)
+                self.assertEqual([w.text for w in run_text_bbox(pdf)[0].words], ["shown"])
+
+    def test_glyph_without_ink_of_its_own_is_unevaluable_not_covered(self):
+        # a blank glyph renders the same with or without the text: no evidence it is covered
+        import numpy as np
+        from unittest import mock
+
+        from datasheet_chart_digitizer import covered_text
+
+        shown = np.full((20, 20, 3), 255, np.int16)
+        cells = (slice(5, 15), slice(5, 15))
+        self.assertIsNone(covered_text._shape_share(shown, cells, shown[cells]))
+        blank = {"index": (0, 0), "cover": 3, "share": None, "seen": False}
+        with mock.patch.object(covered_text, "glyph_verdicts", return_value=[blank]):
+            self.assertEqual(covered_text.covered_glyphs(None, [[("x", (0, 0, 1, 1))]]), set())
+
+    def test_glyph_without_a_text_paint_entry_is_still_judged(self):
+        # no paint order for the glyph: it counts as painted first, the render decides
+        from unittest import mock
+
+        for paint, expected in ((_white_rect(), ["shown"]), (_white_rect(opacity=0.5), ["shown", "17"])):
+            doc, page = _covered_page(paint)
+            log = [entry for entry in page.get_bboxlog() if entry[0] != "fill-text"]
+            with mock.patch.object(pymupdf.Page, "get_bboxlog", return_value=log):
+                self.assertEqual(_texts(page), expected)
+
+
 class SpecTableTests(unittest.TestCase):
     def _vth_doc(self, decoy: dict | None):
         doc = pymupdf.open()
@@ -250,6 +459,32 @@ class RealPdfTests(unittest.TestCase):
         with pymupdf.open(self._pdf("infineon/BSC021N08NS5ATMA1.pdf")) as doc:
             for page in doc:
                 self.assertEqual(len(_vt().words(page)), len(page.get_text("words")), page.number)
+
+    def test_tick_column_under_white_boxes_is_dropped(self):
+        # AO: a second Y tick column "17 5 2 10 0" right of the plot, each under a white box
+        with pymupdf.open(self._pdf("ao/AOT470.pdf")) as doc:
+            page = doc[2]
+            box = pymupdf.Rect(485, 355, 498, 459)
+            raw = [w[4] for w in page.get_text("words", clip=box)]
+            self.assertEqual(raw[:5], ["17", "5", "2", "10", "0"])
+            self.assertEqual([w[4] for w in _vt().words(page, clip=box)], raw[5:])
+            self.assertGreater(len(_vt().words(page)), 100)
+
+    def test_blank_glyphs_under_a_fill_are_not_judged(self):
+        # ST: "= 10 V" with its spaces encoded as U+FFFD under a later fill path;
+        # the blank glyphs render identically with or without the text
+        with pymupdf.open(self._pdf("st/STP100N6F7.pdf")) as doc:
+            page = doc[5]
+            box = pymupdf.Rect(380, 590, 430, 610)
+
+            def near(payload):
+                return [s["text"] for b in payload["blocks"] for ln in b.get("lines", []) for s in ln["spans"]
+                        if pymupdf.Rect(s["bbox"]).intersects(box)]
+
+            raw = near(page.get_text("dict"))
+            self.assertIn("\x14\x13", "".join(raw))  # "10" as CIDs
+            self.assertEqual(near(_vt().payload(page, "dict")), raw)
+            self.assertEqual([w[4] for w in _vt().words(page, clip=box)], [w[4] for w in page.get_text("words", clip=box)])
 
     def test_stale_hidden_table_values_are_dropped(self):
         # the cell shows 5 / 3.75 / 0.375; unpainted 500 / 0.5 / 0.05 sit beside it
