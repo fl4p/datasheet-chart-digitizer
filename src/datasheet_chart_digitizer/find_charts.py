@@ -374,6 +374,24 @@ def _parse_caption_text(text: str) -> tuple[int | None, str] | None:
     if re.match(r"(?i)^Typ(?:ical|ycal)?\.?\s+", text):
         return None, text.strip()
     return None
+def _cut_at_column_gap(words: list[Word]) -> list[Word]:
+    """End a caption at a gap over 2.5 word heights once it has title text.
+
+    Such a gap is a column break: in-title gaps measure at most 1.6 heights.
+    """
+    if len(words) < 2:
+        return words
+    height = sorted(w.y1 - w.y0 for w in words)[len(words) // 2]
+    if height <= 0:
+        return words
+    right = words[0].x1
+    for idx in range(1, len(words)):
+        if words[idx].x0 - right > 2.5 * height:
+            parsed = _parse_caption_text(line_text(words[:idx]))
+            if parsed and parsed[1]:
+                return words[:idx]
+        right = max(right, words[idx].x1)  # a subscript inside a wider word does not open a gap
+    return words
 def find_caption_titles(page: PageText) -> list[DiagramTitle]:
     """Find non-Diagram chart captions used by many gate-charge plots."""
     titles: list[DiagramTitle] = []
@@ -388,7 +406,7 @@ def find_caption_titles(page: PageText) -> list[DiagramTitle]:
         starts.append(len(line))
         for start, end in zip(starts, starts[1:]):
             segment = trim_adjacent_chart_caption(
-                line[start:end], page.width_pt, classify_chart
+                _cut_at_column_gap(line[start:end]), page.width_pt, classify_chart
             )
             text = line_text(segment)
             parsed = _parse_caption_text(text)

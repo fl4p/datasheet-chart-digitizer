@@ -30,11 +30,11 @@ def is_rdson_chart_title(title: str) -> bool:
 
 
 def rdson_formula_direction(title: str) -> str | None:
-    """Return the axis named by a compact ``RDS(on)-X`` formula title."""
+    """Return the axis named by a compact ``RDS(on)-X`` or ``RDS(on) vs. X`` title."""
     compact = re.sub(r"[^a-z0-9]+", "", _normalized_chart_text(title))
-    if re.fullmatch(r"rds(?:on)?i(?:d|ds)", compact):
+    if re.fullmatch(r"rds(?:on)?(?:vs|versus)?i(?:d|ds)", compact):
         return "current"
-    if re.fullmatch(r"rds(?:on)?t(?:a|j|c)", compact):
+    if re.fullmatch(r"rds(?:on)?(?:vs|versus)?t(?:a|j|c)", compact):
         return "temperature"
     return None
 
@@ -62,6 +62,7 @@ def _is_body_diode_chart_text(text: str) -> bool:
     return has_context and (
         "forward characteristics" in text
         or "diode forward" in text
+        or "diodes forward" in text
         or "forward voltage" in text
         or "body diode characteristics" in text
         or "body diode transfer characteristics" in text

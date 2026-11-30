@@ -332,7 +332,8 @@ class FinderProductionPathGuardTests(unittest.TestCase):
         self.assertEqual(
             [(panel.page, panel.diagram) for panel in panels],
             # (6, 2): the safe-operating-area panel, admitted since the SOA kind exists
-            [(4, 951), (6, 5), (6, 6), (6, 2), (7, 8), (7, 11), (7, 12)],
+            # (7, 9): its wrapped "temperature" no longer joins Figure 8's caption
+            [(4, 951), (6, 5), (6, 6), (6, 2), (7, 8), (7, 11), (7, 12), (7, 9)],
         )
 
     def test_toshiba_compact_formula_titles_route_only_supported_axes(self) -> None:
