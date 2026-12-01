@@ -65,6 +65,22 @@ class ReaderTests(unittest.TestCase):
                 # the raw layer still holds it: the reader, not the fixture, drops it
                 self.assertIn("1000", [w[4] for w in page.get_text("words")])
 
+    def test_double_printed_bold_word_over_a_hidden_copy_is_kept(self):
+        # two visible copies 0.3 pt apart spell "4040" in the word box
+        doc, page = self._page()
+        page.insert_text((20, 30), "shown", fontsize=10)
+        page.insert_text((50, 60), "40", fontsize=10, render_mode=3)
+        page.insert_text((50, 60), "40", fontsize=10)
+        page.insert_text((50.3, 60), "40", fontsize=10)
+        self.assertIn("40", _texts(page))
+
+    def test_hidden_word_under_a_different_visible_word_is_dropped(self):
+        doc, page = self._page()
+        page.insert_text((20, 30), "shown", fontsize=10)
+        page.insert_text((50, 60), "17", fontsize=10, render_mode=3)
+        page.insert_text((50, 60), "15", fontsize=10)
+        self.assertEqual(_texts(page), ["shown", "15"])
+
     def test_white_text_on_a_dark_fill_is_kept(self):
         doc, page = self._page()
         page.draw_rect(pymupdf.Rect(10, 40, 200, 70), color=None, fill=(0.1, 0.1, 0.4))

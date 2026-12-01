@@ -165,12 +165,16 @@ class PageVisibility:
 
     def word_hidden(self, bbox, text: str, matrix=None) -> bool:
         """True when the word at *bbox* (page coordinates, or *matrix*-mapped
-        ones) holds hidden characters and its visible ones do not spell it."""
+        ones) holds hidden characters and its visible ones do not spell it a
+        whole number of times (a double-printed bold word spells it twice)."""
         box = _padded(bbox)
         if not self.hidden.inside(box, matrix):
             return False
-        seen = self.visible.inside(box, matrix)
-        return not seen or _spelling(seen) != _spelling(text)
+        want, seen = _spelling(text), _spelling(self.visible.inside(box, matrix))
+        if not want or seen.keys() != want.keys():
+            return True
+        k = next(iter(seen.values())) // want[next(iter(seen))]
+        return k < 1 or any(seen[c] != k * n for c, n in want.items())
 
 
 class _Chars:
